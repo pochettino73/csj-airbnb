@@ -436,6 +436,7 @@ def build(data, ing, ocu, pm, rev):
     pace_otb = {}        # {str(y): [12]}  — revenue booked by equivalent date
     pace_final = {}      # {str(y): [12]} — total final revenue
     pace_nights_otb = {} # {str(y): [12]} — nights booked by equivalent date
+    pace_nights_final = {} # {str(y): [12]} — total final nights
 
     for y in active:
         sy = str(y)
@@ -460,6 +461,8 @@ def build(data, ing, ocu, pm, rev):
         pace_otb[sy] = otb
         pace_final[sy] = final
         pace_nights_otb[sy] = nights_otb
+        pace_nights_final[sy] = [sum(r.get('nights', 0) for r in reservas
+                                     if r['year'] == y and r['month'] == m) for m in range(1, 13)]
 
     # ADR OTB por año/mes: sum(pm * nights) / sum(nights)
     pace_adr_otb = {}
@@ -699,7 +702,7 @@ body {{ font-family:'Inter',sans-serif; background:var(--bg); color:var(--t); pa
 .err-banner {{ display:none; background:#ef4444; color:#fff; padding:10px 16px; border-radius:8px; margin-bottom:14px; font-size:12px; font-weight:600; }}
 
 /* ── KPI Cards ── */
-.kpis {{ display:grid; grid-template-columns:repeat(4,1fr); gap:20px; margin-bottom:32px; }}
+.kpis {{ display:grid; grid-template-columns:repeat(5,1fr); gap:16px; margin-bottom:32px; }}
 .kpi {{ background:var(--c); border:1px solid var(--b); border-radius:14px; padding:24px 22px; position:relative; transition:border-color .15s; }}
 .kpi:hover {{ border-color:var(--a); }}
 .kpi .lbl {{ font-size:10px; font-weight:700; color:var(--m); text-transform:uppercase; letter-spacing:.8px; margin-bottom:10px; }}
@@ -709,6 +712,7 @@ body {{ font-family:'Inter',sans-serif; background:var(--bg); color:var(--t); pa
 .kpi .det {{ font-size:11px; color:var(--m); }}
 .kpi .hist {{ font-size:10px; color:var(--m); margin-top:10px; padding-top:10px; border-top:1px solid var(--b); }}
 .kpi-accent {{ position:absolute; top:0; left:0; bottom:0; width:4px; border-radius:14px 0 0 14px; }}
+@media(max-width:1200px) {{ .kpis {{ grid-template-columns:repeat(3,1fr); }} }}
 @media(max-width:900px) {{ .kpis {{ grid-template-columns:repeat(2,1fr); gap:14px; }} }}
 @media(max-width:480px) {{ .kpis {{ grid-template-columns:1fr; gap:10px; }} .kpi .val {{ font-size:28px; }} }}
 
@@ -800,8 +804,9 @@ body {{ font-family:'Inter',sans-serif; background:var(--bg); color:var(--t); pa
 <div class="sh">Pace Report <span>OTB vs misma fecha a&ntilde;o anterior</span></div>
 <div id="pace-summary" class="pace-summary"></div>
 <div class="row r1">
-  <div class="cd">
+  <div class="cd" style="min-width:0">
     <div class="ch" style="height:420px"><canvas id="c17"></canvas></div>
+    <div id="pace-rn" style="overflow-x:auto;margin-top:14px"></div>
   </div>
 </div>
 
@@ -1000,6 +1005,7 @@ const TODAY_YEAR={datetime.now().year};
 const PACE_OTB={J(pace_otb)};
 const PACE_FINAL={J(pace_final)};
 const PACE_NIGHTS_OTB={J(pace_nights_otb)};
+const PACE_NIGHTS_FINAL={J(pace_nights_final)};
 const PACE_ADR_OTB={J(pace_adr_otb)};
 const LT_SUMMARY={J(lt_summary)};
 const LT_AVG_YEAR={J(lt_avg_year)};
@@ -1069,6 +1075,17 @@ function drawKPIs() {{
     y2+' misma fecha: '+fmt(otb2)+'€',
     'LY final: '+lyFinal,
     COL_ING
+  );
+
+  // Card Room Nights Pace
+  const difRN = noc1 - noc2;
+  h += kpiCard(
+    'Room Nights Pace',
+    fmt(noc1)+' RN',
+    pct(noc1, noc2),
+    y2+' misma fecha: '+fmt(noc2)+' RN&nbsp;('+(difRN>0?'+':'')+difRN+')',
+    'LY final: '+(tot2.nights ? fmt(tot2.nights)+' RN' : '—'),
+    COL_OCU
   );
 
   // Card 2 — Occupancy Pace
@@ -1639,6 +1656,26 @@ function drawC17() {{
   const n2   = (PACE_NIGHTS_OTB[y2]||Array(12).fill(0)).slice(0,period);
   const deltaRev = otb1.map((v,i) => otb2[i]>0 ? ((v-otb2[i])/otb2[i]*100).toFixed(1) : '—');
   const deltaN   = n1.map((v,i) => n2[i]>0 ? ((v-n2[i])/n2[i]*100).toFixed(1) : '—');
+
+  // Tabla de room nights por mes
+  const nf2 = (PACE_NIGHTS_FINAL[y2]||Array(12).fill(0)).slice(0,period);
+  const sum = a => a.reduce((x,v)=>x+v,0);
+  const td = 'padding:5px 8px;text-align:right;border-bottom:1px solid #33415555;white-space:nowrap';
+  const th = td+';color:#94a3b8;font-weight:600';
+  const lbl = td+';text-align:left';
+  const fila = (nombre,a,estilo) => '<tr><td style="'+lbl+(estilo||'')+'">'+nombre+'</td>'
+    + a.concat([sum(a)]).map(v=>'<td style="'+td+(estilo||'')+'">'+v+'</td>').join('')+'</tr>';
+  const dif = n1.map((v,i)=>v-n2[i]);
+  const difTot = sum(dif);
+  const celdaDif = v => '<td style="'+td+';font-weight:700;color:'+(v>0?'#22c55e':v<0?'#ef4444':'#94a3b8')+'">'+(v>0?'+':'')+v+'</td>';
+  document.getElementById('pace-rn').innerHTML =
+    '<table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="'+th+';text-align:left">Room nights</th>'
+    + labels.concat(['Total']).map(m=>'<th style="'+th+'">'+m+'</th>').join('')+'</tr>'
+    + fila('OTB '+y1, n1, ';font-weight:700')
+    + fila('OTB '+y2+' misma fecha', n2)
+    + '<tr><td style="'+lbl+'">Diferencia</td>'+dif.concat([difTot]).map(celdaDif).join('')+'</tr>'
+    + fila('Cierre '+y2, nf2, ';color:#94a3b8')
+    + '</table>';
 
   // Plugin: dibuja línea Cierre y2 centrada sobre las barras de y2
   const pacePlugin = {{
